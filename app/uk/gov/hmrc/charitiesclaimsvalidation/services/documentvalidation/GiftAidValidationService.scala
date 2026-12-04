@@ -17,8 +17,6 @@
 package uk.gov.hmrc.charitiesclaimsvalidation.services.documentvalidation
 
 import cats.data.{Validated, ValidatedNel}
-import cats.effect.IO
-import cats.effect.unsafe.IORuntime
 import cats.implicits.*
 import uk.gov.hmrc.charitiesclaimsvalidation.models.domain.*
 import uk.gov.hmrc.charitiesclaimsvalidation.models.domain.errors.{BadSheetNameException, NoRowsFoundException, NotAnOdsFileException}
@@ -31,46 +29,46 @@ import javax.inject.{Inject, Singleton}
 import play.api.Logging
 import uk.gov.hmrc.charitiesclaimsvalidation.config.Constants
 
-import scala.concurrent.Future
-import scala.util.Try
+import scala.concurrent.{ExecutionContext, Future}
+import scala.util.{Failure, Success, Try}
 
 @Singleton()
-class GiftAidValidationService @Inject() ()(using ioRuntime: IORuntime) extends Logging {
+class GiftAidValidationService @Inject() ()(using ec: ExecutionContext) extends Logging {
 
-  def validate(path: String): Future[(List[ValidationError], Option[GiftAidScheduleData])] =
-    validateRowsIO(path).unsafeToFuture()
-
-  private def validateRowsIO(downloadUrl: String): IO[(List[ValidationError], Option[GiftAidScheduleData])] =
+  def validate(downloadUrl: String): Future[(List[ValidationError], Option[GiftAidScheduleData])] =
     OdsReaderService
       .withDocumentStream(downloadUrl) { doc =>
-        for {
-          _                   <- verifySheetName(doc, ValidationType.GiftAid)
-          giftAidDonationRows <- OdsReaderService.rowsFromDocument[GiftAidDonationRow](doc, GiftAidDonationRow.layout)
-          _                   <- IO.raiseWhen(giftAidDonationRows.isEmpty)(NoRowsFoundException)
+        verifySheetName(doc, ValidationType.GiftAid)
 
-          earliestDonationDateCell        <- OdsReaderService.cellFromDocument(doc, GiftAidDonationRow.EARLIEST_DONATION_DATE_FIELD)
-          previouslyOverclaimedAmountCell <- OdsReaderService.cellFromDocument(doc, GiftAidDonationRow.PREVIOUSLY_OVERCLAIMED_AMOUNT_FIELD)
+        val giftAidDonationRows = OdsReaderService.rowsFromDocument[GiftAidDonationRow](doc, GiftAidDonationRow.layout)
 
-          result <- IO.pure(validateDocument(giftAidDonationRows, earliestDonationDateCell, previouslyOverclaimedAmountCell))
-        } yield result
+        if (giftAidDonationRows.isEmpty) {
+          throw NoRowsFoundException
+        }
+
+        val earliestDonationDateCell        = OdsReaderService.cellFromDocument(doc, GiftAidDonationRow.EARLIEST_DONATION_DATE_FIELD)
+        val previouslyOverclaimedAmountCell = OdsReaderService.cellFromDocument(doc, GiftAidDonationRow.PREVIOUSLY_OVERCLAIMED_AMOUNT_FIELD)
+
+        validateDocument(giftAidDonationRows, earliestDonationDateCell, previouslyOverclaimedAmountCell)
       }
-      .recover {
-        case NoRowsFoundException =>
+      .map {
+        case Success(res) => res
+        case Failure(NoRowsFoundException) =>
           logger.warn("GiftAid validation failed: spreadsheet contains no data")
           (List(GiftAidValidationService.spreadsheetContainsNoData), None)
-        case _: FileNotFoundException =>
+        case Failure(_: FileNotFoundException) =>
           logger.warn("GiftAid validation failed: spreadsheet file not found")
           (List(spreadsheetFileNotFound), None)
-        case _: BadSheetNameException =>
+        case Failure(_: BadSheetNameException) =>
           logger.warn("GiftAid validation failed: incorrect sheet name")
           (List(sheetNameIsDifferent), None)
-        case _: NotAnOdsFileException =>
+        case Failure(_: NotAnOdsFileException) =>
           logger.warn("GiftAid validation failed: not an ODF spreadsheet")
           (List(sheetNameIsDifferent), None)
-        case e: org.xml.sax.SAXException =>
+        case Failure(e: org.xml.sax.SAXException) =>
           logger.warn(s"GiftAid validation failed: invalid XML: ${e.getMessage}")
           (List(spreadsheetUnexpectedError), None)
-        case ex =>
+        case Failure(ex) =>
           logger.error(s"GiftAid validation failed with unexpected error: ${ex.getMessage}", ex)
           (List(spreadsheetUnexpectedError), None)
       }

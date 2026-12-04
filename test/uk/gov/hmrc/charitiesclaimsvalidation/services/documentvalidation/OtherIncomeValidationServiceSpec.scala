@@ -20,7 +20,6 @@ import org.scalatest.prop.TableDrivenPropertyChecks
 import uk.gov.hmrc.charitiesclaimsvalidation.services.documentvalidation.OtherIncomeValidationServiceSpec.*
 import uk.gov.hmrc.charitiesclaimsvalidation.util.BaseSpec
 import uk.gov.hmrc.charitiesclaimsvalidation.models.domain.{OtherIncome, OtherIncomeData, ValidationError}
-import cats.effect.unsafe.implicits.global
 import uk.gov.hmrc.charitiesclaimsvalidation.models.validation.OtherIncomeRow
 import uk.gov.hmrc.charitiesclaimsvalidation.services.documentvalidation.OtherIncomeValidationService.OtherRowWithIndex
 import java.time.LocalDate
