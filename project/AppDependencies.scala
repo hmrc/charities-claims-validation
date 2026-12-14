@@ -2,9 +2,9 @@ import sbt.*
 
 object AppDependencies {
 
-  private val bootstrapVersion  = "10.9.0"
+  private val bootstrapVersion  = "10.10.0"
   private val catsVersion       = "2.13.0"
-  private val hmrcMongoVersion  = "2.14.0"
+  private val hmrcMongoVersion  = "2.15.0"
   private val scalaCheckVersion  = "3.2.19.0"
   private val scalaGenVersion  = "1.1.0"
 
