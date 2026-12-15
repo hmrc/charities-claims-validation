@@ -16,7 +16,6 @@
 
 package uk.gov.hmrc.charitiesclaimsvalidation.services.documentvalidation
 
-import cats.effect.unsafe.implicits.global
 import play.api.libs.json.Json
 import uk.gov.hmrc.charitiesclaimsvalidation.models.domain.{GiftAidDonation, GiftAidScheduleData, ValidationError}
 import uk.gov.hmrc.charitiesclaimsvalidation.models.validation.GiftAidDonationRow

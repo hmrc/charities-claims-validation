@@ -17,8 +17,6 @@
 package uk.gov.hmrc.charitiesclaimsvalidation.services.documentvalidation
 
 import cats.data.{Validated, ValidatedNel}
-import cats.effect.IO
-import cats.effect.unsafe.IORuntime
 import cats.implicits.*
 import uk.gov.hmrc.charitiesclaimsvalidation.models.domain.*
 import uk.gov.hmrc.charitiesclaimsvalidation.models.validation.ConnectedCharitiesRow
@@ -30,42 +28,44 @@ import javax.inject.{Inject, Singleton}
 import play.api.Logging
 import uk.gov.hmrc.charitiesclaimsvalidation.config.Constants
 
-import scala.concurrent.Future
+import scala.concurrent.{ExecutionContext, Future}
+import scala.util.{Failure, Success}
 
 @Singleton()
-class ConnectedCharitiesValidationService @Inject() ()(using ioRuntime: IORuntime) extends Logging {
+class ConnectedCharitiesValidationService @Inject() ()(using executionContext: ExecutionContext) extends Logging {
 
-  def validate(path: String): Future[(List[ValidationError], Option[ConnectedCharitiesData])] =
-    validateRowsIO(path).unsafeToFuture()
-
-  private def validateRowsIO(downloadUrl: String): IO[(List[ValidationError], Option[ConnectedCharitiesData])] =
+  def validate(downloadUrl: String): Future[(List[ValidationError], Option[ConnectedCharitiesData])] =
     OdsReaderService
       .withDocumentStream(downloadUrl) { doc =>
-        for {
-          _                             <- verifySheetName(doc, ValidationType.ConnectedCharities)
-          connectCharitiesRowsWithIndex <- OdsReaderService.rowsFromDocumentWithIndex[ConnectedCharitiesRow](doc, ConnectedCharitiesRow.layout)
-          _                             <- IO.raiseWhen(connectCharitiesRowsWithIndex.isEmpty)(NoRowsFoundException)
+        verifySheetName(doc, ValidationType.ConnectedCharities)
 
-          (rowErrors, validatedRows) = processRows(connectCharitiesRowsWithIndex)
-        } yield (rowErrors, Some(validatedRows))
+        val connectCharitiesRowsWithIndex = OdsReaderService.rowsFromDocumentWithIndex[ConnectedCharitiesRow](doc, ConnectedCharitiesRow.layout)
+
+        if (connectCharitiesRowsWithIndex.isEmpty) {
+          throw NoRowsFoundException
+        }
+
+        val (rowErrors, validatedRows) = processRows(connectCharitiesRowsWithIndex)
+        (rowErrors, Some(validatedRows))
       }
-      .recover {
-        case NoRowsFoundException =>
+      .map {
+        case Success(res) => res
+        case Failure(NoRowsFoundException) =>
           logger.warn("ConnectedCharities validation failed: spreadsheet contains no data")
           (List(ConnectedCharitiesValidationService.spreadsheetContainsNoData), None)
-        case _: FileNotFoundException =>
+        case Failure(_: FileNotFoundException) =>
           logger.warn("ConnectedCharities validation failed: spreadsheet file not found")
           (List(spreadsheetFileNotFound), None)
-        case _: BadSheetNameException =>
+        case Failure(_: BadSheetNameException) =>
           logger.warn("ConnectedCharities validation failed: incorrect sheet name")
           (List(sheetNameIsDifferent), None)
-        case _: NotAnOdsFileException =>
+        case Failure(_: NotAnOdsFileException) =>
           logger.warn("ConnectedCharities validation failed: not an ODF spreadsheet")
           (List(sheetNameIsDifferent), None)
-        case e: org.xml.sax.SAXException =>
+        case Failure(e: org.xml.sax.SAXException) =>
           logger.warn(s"ConnectedCharities validation failed: invalid XML: ${e.getMessage}")
           (List(spreadsheetUnexpectedError), None)
-        case ex =>
+        case Failure(ex) =>
           logger.error(s"ConnectedCharities validation failed with unexpected error: ${ex.getMessage}", ex)
           (List(spreadsheetUnexpectedError), None)
       }

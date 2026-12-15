@@ -17,8 +17,6 @@
 package uk.gov.hmrc.charitiesclaimsvalidation.services.documentvalidation
 
 import cats.data.{Validated, ValidatedNel}
-import cats.effect.IO
-import cats.effect.unsafe.IORuntime
 import cats.implicits.*
 import uk.gov.hmrc.charitiesclaimsvalidation.models.*
 import uk.gov.hmrc.charitiesclaimsvalidation.models.domain.errors.{BadSheetNameException, NoRowsFoundException, NotAnOdsFileException}
@@ -32,53 +30,55 @@ import javax.inject.{Inject, Singleton}
 import play.api.Logging
 import uk.gov.hmrc.charitiesclaimsvalidation.config.Constants
 
-import scala.concurrent.Future
-import scala.util.Try
+import scala.concurrent.{ExecutionContext, Future}
+import scala.util.{Failure, Success, Try}
 
 @Singleton()
-class OtherIncomeValidationService @Inject() ()(using ioRuntime: IORuntime) extends Logging {
+class OtherIncomeValidationService @Inject() ()(using ec: ExecutionContext) extends Logging {
 
-  def validate(path: String): Future[(List[ValidationError], Option[OtherIncomeData])] =
-    validateRowsIO(path).unsafeToFuture()
-
-  private def validateRowsIO(downloadUrl: String): IO[(List[ValidationError], Option[OtherIncomeData])] =
+  def validate(downloadUrl: String): Future[(List[ValidationError], Option[OtherIncomeData])] =
     OdsReaderService
       .withDocumentStream(downloadUrl) { doc =>
-        for {
-          _                           <- verifySheetName(doc, ValidationType.OtherIncome)
-          rawOtherIncomeRowsWithIndex <- OdsReaderService.rowsFromDocumentWithIndex[OtherIncomeRow](doc, OtherIncomeRow.layout)
-          _                           <- IO.raiseWhen(rawOtherIncomeRowsWithIndex.isEmpty)(NoRowsFoundException)
+        verifySheetName(doc, ValidationType.OtherIncome)
 
-          adjustmentForOtherIncomeCell <- OdsReaderService.cellFromDocument(doc, OtherIncomeRow.ADJ_OTHER_INCOME_PREV_CLAIM_FIELD)
-          otherIncomeRowWithIndex = rawOtherIncomeRowsWithIndex.map { case (idx, row) => OtherIncomeValidationService.OtherRowWithIndex(idx, row) }
-          (rowErrors, otherIncomeRows) = OtherIncomeValidationService.validateRows(otherIncomeRowWithIndex, today = LocalDate.now)
-          validatedAdjustment          = OtherIncomeValidationService.validateAdjustment(adjustmentForOtherIncomeCell)
-          totalGrossPayments           = Some(otherIncomeRows.flatMap(_.grossPayment).sum)
-          totalTaxDeducted             = Some(otherIncomeRows.flatMap(_.taxDeducted).sum)
-        } yield validatedAdjustment match {
+        val rawOtherIncomeRowsWithIndex = OdsReaderService.rowsFromDocumentWithIndex[OtherIncomeRow](doc, OtherIncomeRow.layout)
+
+        if (rawOtherIncomeRowsWithIndex.isEmpty) {
+          throw NoRowsFoundException
+        }
+
+        val adjustmentForOtherIncomeCell = OdsReaderService.cellFromDocument(doc, OtherIncomeRow.ADJ_OTHER_INCOME_PREV_CLAIM_FIELD)
+        val otherIncomeRowWithIndex = rawOtherIncomeRowsWithIndex.map { case (idx, row) => OtherIncomeValidationService.OtherRowWithIndex(idx, row) }
+        val (rowErrors, otherIncomeRows) = OtherIncomeValidationService.validateRows(otherIncomeRowWithIndex, today = LocalDate.now)
+        val validatedAdjustment          = OtherIncomeValidationService.validateAdjustment(adjustmentForOtherIncomeCell)
+        val totalGrossPayments           = Some(otherIncomeRows.flatMap(_.grossPayment).sum)
+        val totalTaxDeducted             = Some(otherIncomeRows.flatMap(_.taxDeducted).sum)
+
+        validatedAdjustment match {
           case Left(validationError) =>
             (validationError :: rowErrors, OtherIncomeData(None, totalGrossPayments, totalTaxDeducted, otherIncomeRows).some)
           case Right(Some(adjAmount)) => (rowErrors, OtherIncomeData(adjAmount.some, totalGrossPayments, totalTaxDeducted, otherIncomeRows).some)
           case Right(None)            => (rowErrors, OtherIncomeData(None, totalGrossPayments, totalTaxDeducted, otherIncomeRows).some)
         }
       }
-      .recover {
-        case NoRowsFoundException =>
+      .map {
+        case Success(res) => res
+        case Failure(NoRowsFoundException) =>
           logger.warn("OtherIncome validation failed: spreadsheet contains no data")
           (List(OtherIncomeValidationService.spreadsheetContainsNoData), None)
-        case _: FileNotFoundException =>
+        case Failure(_: FileNotFoundException) =>
           logger.warn("OtherIncome validation failed: spreadsheet file not found")
           (List(spreadsheetFileNotFound), None)
-        case _: BadSheetNameException =>
+        case Failure(_: BadSheetNameException) =>
           logger.warn("OtherIncome validation failed: incorrect sheet name")
           (List(sheetNameIsDifferent), None)
-        case _: NotAnOdsFileException =>
+        case Failure(_: NotAnOdsFileException) =>
           logger.warn("OtherIncome validation failed: not an ODF spreadsheet")
           (List(sheetNameIsDifferent), None)
-        case e: org.xml.sax.SAXException =>
+        case Failure(e: org.xml.sax.SAXException) =>
           logger.warn(s"OtherIncome validation failed: invalid XML: ${e.getMessage}")
           (List(spreadsheetUnexpectedError), None)
-        case ex =>
+        case Failure(ex) =>
           logger.error(s"OtherIncome validation failed with unexpected error: ${ex.getMessage}", ex)
           (List(spreadsheetUnexpectedError), None)
       }

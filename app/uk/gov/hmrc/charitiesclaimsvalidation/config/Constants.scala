@@ -22,28 +22,28 @@ object Constants {
   inline val isoDateLength = 10
 
   inline val maxIntegerDigits = 20
-  inline val maxMoneyDigits = 15
+  inline val maxMoneyDigits   = 15
 
   inline val maxPayerNameLength = 40
 
-  inline val maxHouseNameLength = 40
+  inline val maxHouseNameLength    = 40
   inline val maxBuildingNameLength = 160
-  inline val maxAddressLineLength = 40
+  inline val maxAddressLineLength  = 40
 
   inline val maxCharityNameLength = 160
 
   inline val maxCommunityBuildingTaxYears = 3
 
-  inline val maxCommunityBuildingItemLength = 500
+  inline val maxCommunityBuildingItemLength  = 500
   inline val maxConnectedCharitiesItemLength = 200
-  inline val maxOtherIncomeItemLength = 200
-  inline val giftAidValidationItemLength = 1000
+  inline val maxOtherIncomeItemLength        = 200
+  inline val giftAidValidationItemLength     = 1000
 
   inline val maxFirstNameLength = 35
 
   inline val maxAggregateDonationsLength = 35
 
-  inline val uploadExpiryDays      = 7
+  inline val uploadExpiryDays = 7
 
-  inline val requiredParamIsEmpty  = "REQUIRED_PARAM_IS_EMPTY"
+  inline val requiredParamIsEmpty = "REQUIRED_PARAM_IS_EMPTY"
 }

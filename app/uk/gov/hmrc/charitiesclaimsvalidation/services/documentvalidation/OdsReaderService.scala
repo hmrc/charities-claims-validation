@@ -16,7 +16,6 @@
 
 package uk.gov.hmrc.charitiesclaimsvalidation.services.documentvalidation
 
-import cats.effect.*
 import org.w3c.dom.{Document, Element, Node}
 import play.api.Logger
 import uk.gov.hmrc.charitiesclaimsvalidation.config.Constants
@@ -30,7 +29,9 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.zip.{ZipFile, ZipInputStream}
 import javax.xml.parsers.DocumentBuilderFactory
-import scala.util.Try
+import scala.annotation.tailrec
+import scala.concurrent.{ExecutionContext, Future}
+import scala.util.{Try, Using}
 
 object OdsReaderService:
 
@@ -39,48 +40,36 @@ object OdsReaderService:
   /*
    To read from remote url
    */
-  def withDocumentStream[A](downloadUrl: String)(f: Document => IO[A]): IO[A] =
-    Resource
-      .fromAutoCloseable(
-        IO.blocking(new URI(downloadUrl).toURL.openStream())
-      )
-      .use { networkStream =>
-        Resource
-          .fromAutoCloseable(
-            IO.blocking(new ZipInputStream(networkStream))
-          )
-          .use { zin =>
-            for {
-              doc <- extractAndParseDocument(zin)
-              a   <- f(doc)
-            } yield a
-          }
+  def withDocumentStream[A](downloadUrl: String)(process: Document => A)(using ec: ExecutionContext): Future[Try[A]] =
+    Future {
+      Using.Manager { use =>
+        val zin = use(new ZipInputStream(new URI(downloadUrl).toURL.openStream()))
+
+        process(extractAndParseDocument(zin))
       }
+    }
 
   /*
    To read from file path (tests / dev)
    */
-  def withDocument[A](path: String)(f: Document => IO[A]): IO[A] =
-    Resource
-      .fromAutoCloseable(IO.blocking(new ZipFile(Paths.get(path).toFile)))
-      .use { zip =>
-        for {
-          doc <- extractAndParseDocument(zip)
-          a   <- f(doc)
-        } yield a
+  def withDocument[A](path: String)(process: Document => A)(using ec: ExecutionContext): Future[Try[A]] = {
+    Future {
+      Using(new ZipFile(Paths.get(path).toFile)) { zip =>
+        process(extractAndParseDocument(zip))
       }
+    }
+  }
 
   def rowsFromDocument[A <: DocumentRow: DocumentRowDecoder](
     doc: Document,
     layout: SheetLayout
-  ): IO[List[A]] =
-    rowsFromDocumentWithIndex(doc, layout).map(_.map(_._2))
+  ): List[A] =
+    rowsFromDocumentWithIndex(doc, layout).map { case (_, row) => row }
 
   def rowsFromDocumentWithIndex[A <: DocumentRow: DocumentRowDecoder](
     doc: Document,
     layout: SheetLayout
-  ): IO[List[(Int, A)]] = IO {
-
+  ): List[(Int, A)] = {
     val rows = extractRows(doc, layout.rowRange.max)
 
     layout.rowRange.toList.flatMap { rowIndex =>
@@ -199,7 +188,7 @@ object OdsReaderService:
     val children = node.getChildNodes
     (0 until children.getLength).map(children.item)
 
-  def cellFromDocument(doc: Document, sheetCell: SheetCell): IO[String] = IO {
+  def cellFromDocument(doc: Document, sheetCell: SheetCell): String = {
     val rows = extractRows(doc, sheetCell.rowIndex + 1)
 
     (for {
@@ -209,41 +198,46 @@ object OdsReaderService:
     } yield extractCellValue(cell, sheetCell.format)).getOrElse("")
   }
 
-  private def extractAndParseDocument(zip: ZipFile): IO[Document] = {
-    IO.blocking {
-      val entry = zip.getEntry("content.xml")
-      if (entry == null) {
-        logger.warn("content.xml not found in ODS ZipFile")
-        throw NotAnOdsFileException()
-      }
-      val input = zip.getInputStream(entry)
-      val doc   = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(input)
+  private def extractAndParseDocument(zip: ZipFile): Document = {
+    val entry = zip.getEntry("content.xml")
 
-      doc.getDocumentElement.normalize()
-      doc
+    if (entry == null) {
+      logger.warn("content.xml not found in ODS ZipFile")
+      throw NotAnOdsFileException()
+    }
+
+    val input = zip.getInputStream(entry)
+    val doc   = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(input)
+
+    doc.getDocumentElement.normalize()
+    doc
+  }
+
+  @tailrec
+  private def findContentDotXml(zip: ZipInputStream): Unit = {
+    val entry = zip.getNextEntry
+
+    if (entry == null) {
+      logger.warn("content.xml not found in ODS ZipInputStream")
+      throw NotAnOdsFileException()
+    }
+
+    if (entry.getName != "content.xml") {
+      findContentDotXml(zip)
     }
   }
 
-  private def extractAndParseDocument(zin: ZipInputStream): IO[Document] =
-    IO.blocking {
-      var entry = zin.getNextEntry
+  private def extractAndParseDocument(zin: ZipInputStream): Document = {
+    findContentDotXml(zin)
 
-      while (entry != null && entry.getName != "content.xml")
-        entry = zin.getNextEntry
+    val builder = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+    val doc     = builder.parse(zin)
 
-      if (entry == null) {
-        logger.warn("content.xml not found in ODS ZipInputStream")
-        throw NotAnOdsFileException()
-      }
+    doc.getDocumentElement.normalize()
+    doc
+  }
 
-      val builder = DocumentBuilderFactory.newInstance().newDocumentBuilder()
-      val doc     = builder.parse(zin)
-
-      doc.getDocumentElement.normalize()
-      doc
-    }
-
-  def extractSheetName(doc: Document): IO[String] = IO {
+  def extractSheetName(doc: Document): String = {
     val tables = doc.getElementsByTagName("table:table")
 
     if (tables.getLength > 0) {

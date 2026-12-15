@@ -17,7 +17,6 @@
 package uk.gov.hmrc.charitiesclaimsvalidation.services.documentvalidation
 
 import cats.data.ValidatedNel
-import cats.effect.IO
 import play.api.Logging
 import uk.gov.hmrc.charitiesclaimsvalidation.models.domain.{ValidationError, ValidationType}
 import uk.gov.hmrc.charitiesclaimsvalidation.models.responses.UpscanSuccessRequest
@@ -93,12 +92,14 @@ object CommonFileValidation {
       "validationService.commonFile.message.3"
     )
 
-  def verifySheetName(doc: Document, validationType: ValidationType): IO[String] = {
-    for {
-      sheetName <- OdsReaderService.extractSheetName(doc)
-      isValid = isCorrectSheetName(sheetName, validationType)
-      _ <- IO.raiseUnless(isValid)(BadSheetNameException())
-    } yield sheetName
+  def verifySheetName(doc: Document, validationType: ValidationType): String = {
+    val sheetName = OdsReaderService.extractSheetName(doc)
+
+    if (!isCorrectSheetName(sheetName, validationType)) {
+      throw BadSheetNameException()
+    }
+
+    sheetName
   }
 
   private def isCorrectSheetName(sheetName: String, validationType: ValidationType): Boolean = {

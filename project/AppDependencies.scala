@@ -3,7 +3,6 @@ import sbt.*
 object AppDependencies {
 
   private val bootstrapVersion  = "10.9.0"
-  private val catsEffectVersion = "3.6.3"
   private val catsVersion       = "2.13.0"
   private val hmrcMongoVersion  = "2.14.0"
   private val scalaCheckVersion  = "3.2.19.0"
@@ -11,11 +10,10 @@ object AppDependencies {
 
   val compile: Seq[ModuleID] = Seq(
     "org.typelevel"     %% "cats-core"                 % catsVersion,
-    "org.typelevel"     %% "cats-effect"               % catsEffectVersion,
     "uk.gov.hmrc"       %% "bootstrap-backend-play-30" % bootstrapVersion,
     "uk.gov.hmrc.mongo" %% "hmrc-mongo-play-30"        % hmrcMongoVersion,
     "uk.gov.hmrc"       %% "crypto-json-play-30"       % "8.4.0",
-    "eu.timepit"        %% "refined"                   % "0.11.3"
+    "eu.timepit"        %% "refined"                   % "0.11.4"
   )
 
   val test: Seq[ModuleID] = Seq(

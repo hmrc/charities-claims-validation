@@ -22,7 +22,6 @@ import uk.gov.hmrc.charitiesclaimsvalidation.models.validation.CommunityBuilding
 import uk.gov.hmrc.charitiesclaimsvalidation.services.documentvalidation.CommunityBuildingValidationService.*
 import uk.gov.hmrc.charitiesclaimsvalidation.services.documentvalidation.CommunityBuildingValidationServiceSpec.*
 import uk.gov.hmrc.charitiesclaimsvalidation.util.BaseSpec
-import cats.effect.unsafe.implicits.global
 import uk.gov.hmrc.charitiesclaimsvalidation.config.Constants
 
 import java.time.LocalDateTime

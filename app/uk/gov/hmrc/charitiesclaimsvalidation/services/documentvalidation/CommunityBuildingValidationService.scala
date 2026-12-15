@@ -17,8 +17,6 @@
 package uk.gov.hmrc.charitiesclaimsvalidation.services.documentvalidation
 
 import cats.data.{Validated, ValidatedNel}
-import cats.effect.IO
-import cats.effect.unsafe.IORuntime
 import cats.implicits.*
 import uk.gov.hmrc.charitiesclaimsvalidation.models.{domain, *}
 import uk.gov.hmrc.charitiesclaimsvalidation.models.domain.{CommunityBuilding, CommunityBuildingData, ValidationError, ValidationType}
@@ -32,57 +30,61 @@ import javax.inject.{Inject, Singleton}
 import play.api.Logging
 import uk.gov.hmrc.charitiesclaimsvalidation.config.Constants
 
-import scala.concurrent.Future
-import scala.util.Try
+import scala.concurrent.{ExecutionContext, Future}
+import scala.util.{Failure, Success, Try}
 
 @Singleton()
-class CommunityBuildingValidationService @Inject() ()(using ioRuntime: IORuntime) extends Logging {
+class CommunityBuildingValidationService @Inject() ()(using ec: ExecutionContext) extends Logging {
 
-  def validate(path: String): Future[(List[ValidationError], Option[CommunityBuildingData])] =
-    validateRowsIO(path).unsafeToFuture()
-
-  private def validateRowsIO(downloadUrl: String): IO[(List[ValidationError], Option[CommunityBuildingData])] =
+  def validate(downloadUrl: String): Future[(List[ValidationError], Option[CommunityBuildingData])] =
     OdsReaderService
       .withDocumentStream(downloadUrl) { doc =>
-        for {
-          _                                 <- verifySheetName(doc, ValidationType.CommunityBuildings)
-          rawCommunityBuildingRowsWithIndex <- OdsReaderService.rowsFromDocumentWithIndex[CommunityBuildingRow](doc, CommunityBuildingRow.layout)
-          _                                 <- IO.raiseWhen(rawCommunityBuildingRowsWithIndex.isEmpty)(NoRowsFoundException)
+        verifySheetName(doc, ValidationType.CommunityBuildings)
 
-          communityBuildingRowWithIndex = rawCommunityBuildingRowsWithIndex.map { case (idx, row) =>
-            CommunityBuildingValidationService.BuildingRowWithIndex(idx, row)
+        val rawCommunityBuildingRowsWithIndex = OdsReaderService.rowsFromDocumentWithIndex[CommunityBuildingRow](doc, CommunityBuildingRow.layout)
+
+        if (rawCommunityBuildingRowsWithIndex.isEmpty) {
+          throw NoRowsFoundException
+        }
+
+        val communityBuildingRowWithIndex = rawCommunityBuildingRowsWithIndex.map { case (idx, row) =>
+          CommunityBuildingValidationService.BuildingRowWithIndex(idx, row)
+        }
+
+        val (rowErrors, validatedBuildingsWithIndex) = CommunityBuildingValidationService.validateRows(
+          communityBuildingRowWithIndex,
+          now = LocalDateTime.now()
+        )
+
+        val crossFieldErrors   = CommunityBuildingValidationService.validateCrossField(validatedBuildingsWithIndex)
+        val allErrors          = CommunityBuildingValidationService.sortErrorsByField(rowErrors ++ crossFieldErrors)
+        val communityBuildings = validatedBuildingsWithIndex.map(_.building)
+        val totalOfAllAmounts = Option.when(communityBuildings.nonEmpty) {
+          communityBuildings.foldLeft(BigDecimal(0)) { (tot, row) =>
+            tot + row.amountYear1.getOrElse(BigDecimal(0)) + row.amountYear2.getOrElse(BigDecimal(0))
           }
-          (rowErrors, validatedBuildingsWithIndex) = CommunityBuildingValidationService.validateRows(
-            communityBuildingRowWithIndex,
-            now = LocalDateTime.now()
-          )
-          crossFieldErrors   = CommunityBuildingValidationService.validateCrossField(validatedBuildingsWithIndex)
-          allErrors          = CommunityBuildingValidationService.sortErrorsByField(rowErrors ++ crossFieldErrors)
-          communityBuildings = validatedBuildingsWithIndex.map(_.building)
-          totalOfAllAmounts = Option.when(communityBuildings.nonEmpty) {
-            communityBuildings.foldLeft(BigDecimal(0)) { (tot, row) =>
-              tot + row.amountYear1.getOrElse(BigDecimal(0)) + row.amountYear2.getOrElse(BigDecimal(0))
-            }
-          }
-        } yield (allErrors, Some(domain.CommunityBuildingData(totalOfAllAmounts, communityBuildings)))
+        }
+
+        (allErrors, Some(domain.CommunityBuildingData(totalOfAllAmounts, communityBuildings)))
       }
-      .recover {
-        case NoRowsFoundException =>
+      .map {
+        case Success(res) => res
+        case Failure(NoRowsFoundException) =>
           logger.warn("CommunityBuildings validation failed: spreadsheet contains no data")
           (List(CommunityBuildingValidationService.spreadsheetContainsNoData), None)
-        case _: FileNotFoundException =>
+        case Failure(_: FileNotFoundException) =>
           logger.warn("CommunityBuildings validation failed: spreadsheet file not found")
           (List(spreadsheetFileNotFound), None)
-        case _: BadSheetNameException =>
+        case Failure(_: BadSheetNameException) =>
           logger.warn("CommunityBuildings validation failed: incorrect sheet name")
           (List(sheetNameIsDifferent), None)
-        case _: NotAnOdsFileException =>
+        case Failure(_: NotAnOdsFileException) =>
           logger.warn("CommunityBuildings validation failed: not an ODF spreadsheet")
           (List(sheetNameIsDifferent), None)
-        case e: org.xml.sax.SAXException =>
+        case Failure(e: org.xml.sax.SAXException) =>
           logger.warn(s"CommunityBuildings validation failed: invalid XML: ${e.getMessage}")
           (List(spreadsheetUnexpectedError), None)
-        case ex =>
+        case Failure(ex) =>
           logger.error(s"CommunityBuildings validation failed with unexpected error: ${ex.getMessage}", ex)
           (List(spreadsheetUnexpectedError), None)
       }

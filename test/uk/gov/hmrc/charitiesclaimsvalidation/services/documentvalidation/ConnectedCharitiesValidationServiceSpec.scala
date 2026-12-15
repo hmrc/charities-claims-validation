@@ -23,7 +23,6 @@ import uk.gov.hmrc.charitiesclaimsvalidation.models.domain.ValidationError
 import uk.gov.hmrc.charitiesclaimsvalidation.services.documentvalidation.ConnectedCharitiesValidationService.ConnectedCharitiesRowWithIndex
 import uk.gov.hmrc.charitiesclaimsvalidation.services.documentvalidation.ConnectedCharitiesValidationServiceSpec.*
 import uk.gov.hmrc.charitiesclaimsvalidation.util.BaseSpec
-import cats.effect.unsafe.implicits.global
 
 class ConnectedCharitiesValidationServiceSpec extends BaseSpec {
 
